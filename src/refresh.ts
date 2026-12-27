@@ -41,20 +41,25 @@ function somaHub(config: Config) {
 	const base = new URL(config.hubUrl);
 	if (base.protocol !== 'https:' || base.username || base.password || !config.hubToken)
 		throw new Error('An https Soma hub URL and token are required.');
+	// Pulls and upserts are safe to repeat, so a hub hiccup gets two more tries.
 	return async <T>(path: string, body: unknown): Promise<T> => {
-		const response = await (config.fetcher ?? fetch)(new URL(path, base), {
-			method: 'POST',
-			redirect: 'manual',
-			headers: {
-				authorization: `Bearer ${config.hubToken}`,
-				'content-type': 'application/json',
-				'user-agent': 'investment-prices/0.1'
-			},
-			body: JSON.stringify(body),
-			signal: AbortSignal.timeout(20_000)
-		});
-		if (!response.ok) throw new Error(`Soma ${path} answered ${response.status}`);
-		return response.json();
+		for (let attempt = 1; ; attempt++) {
+			const response = await (config.fetcher ?? fetch)(new URL(path, base), {
+				method: 'POST',
+				redirect: 'manual',
+				headers: {
+					authorization: `Bearer ${config.hubToken}`,
+					'content-type': 'application/json',
+					'user-agent': 'investment-prices/0.1'
+				},
+				body: JSON.stringify(body),
+				signal: AbortSignal.timeout(20_000)
+			});
+			if (response.ok) return response.json();
+			if (response.status < 500 || attempt === 3)
+				throw new Error(`Soma ${path} answered ${response.status}`);
+			await new Promise((resolve) => setTimeout(resolve, attempt * 5000));
+		}
 	};
 }
 

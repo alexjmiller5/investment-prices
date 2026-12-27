@@ -62,3 +62,6 @@ scripts/provision.py   mints the CI deploy token
   other series is stored.
 - Tiingo's mutual fund prices arrive later in the evening than stock closes;
   the 10-day overlap picks up any that miss a run.
+- On a market holiday Tiingo can serve a copy of the previous close for a day and
+  then withdraw it. The job never deletes, so the copy stays: soft-delete such
+  rows in Soma when they matter (they make mutual funds look out of date that day).

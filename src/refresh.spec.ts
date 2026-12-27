@@ -37,7 +37,8 @@ function upstream(tiingo: () => Response) {
 		pushes: 0,
 		page: 5000,
 		reject: false,
-		hubStatus: 200
+		hubStatus: 200,
+		hiccups: 0
 	};
 	const fetcher = vi.fn<typeof fetch>(async (input, init) => {
 		const url = new URL(String(input));
@@ -46,6 +47,7 @@ function upstream(tiingo: () => Response) {
 			return state.tiingo();
 		}
 		if (url.host !== 'hub.test') return new Response('ok');
+		if (state.hiccups-- > 0) return new Response('', { status: 503 });
 		if (state.hubStatus !== 200) return new Response('', { status: state.hubStatus });
 		expect(new Headers(init?.headers).get('authorization')).toBe('Bearer hub-token');
 		const body = JSON.parse(String(init?.body));
@@ -133,6 +135,20 @@ describe('daily refresh', () => {
 		state.tiingo = () => Response.json([tiingoRow('2026-01-08', 80.5)]);
 		expect((await run())[0].written).toBe(1);
 		expect([...state.prices.values()].map((r) => r.close)).toEqual([80.5]);
+	});
+
+	it('rides out a short hub hiccup but not a long one', async () => {
+		vi.useFakeTimers();
+		const { state, run } = upstream(() => Response.json([tiingoRow('2026-01-08', 80)]));
+		state.hiccups = 2;
+		const first = run();
+		await vi.runAllTimersAsync();
+		expect((await first)[0].written).toBe(1);
+		state.hiccups = 3;
+		const second = expect(run()).rejects.toThrow('503');
+		await vi.runAllTimersAsync();
+		await second;
+		vi.useRealTimers();
 	});
 
 	it('ignores deleted sources and refuses an empty list, a hub error and a rejected write', async () => {

@@ -31,8 +31,10 @@ scripts/provision.py   mints the CI deploy token
 - 1Password vault `Investment Prices`: `Investment Prices ENV` (all Worker
   secrets), `Investment Prices CI Cloudflare Token` (Individual Workers Editor
   on this Worker only), `Investment Prices CI op Service Account Token`.
-- Healthchecks.io check for the daily run: same cron in UTC, 2 hours grace,
-  alerts by email.
+- Healthchecks.io project `Investment Prices`
+  (`83b4e1fb-1abe-4c52-a1f3-493b62f1f2dc`) for the daily run: same cron in UTC,
+  2 hours grace, alerts by email. While `HEALTHCHECK_URL` is `CHANGEME` the
+  Worker skips the ping, and a failed run shows only in its logs.
 
 ## Approved boundary
 

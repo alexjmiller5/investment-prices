@@ -144,6 +144,14 @@ describe('scheduled run', () => {
 		expect(pings(fetcher)).toEqual(['https://hc.test/id']);
 	});
 
+	it('runs without a health check until one is configured', async () => {
+		const { state, fetcher } = upstream(() => Response.json([tiingoRow('2026-01-08', 80)]));
+		vi.stubGlobal('fetch', fetcher);
+		await worker.scheduled({}, { ...env, HEALTHCHECK_URL: 'CHANGEME' });
+		expect(state.prices.size).toBe(1);
+		expect(fetcher.mock.calls.map(([url]) => String(url))).not.toContain('CHANGEME');
+	});
+
 	it('reports failure when a series has no prices', async () => {
 		const { fetcher } = upstream(() => Response.json({ detail: 'Error' }));
 		vi.stubGlobal('fetch', fetcher);

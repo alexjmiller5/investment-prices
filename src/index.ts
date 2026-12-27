@@ -8,8 +8,9 @@ interface Secrets {
 }
 
 /** A lost ping must never fail or repeat finished work; the missing-run alert covers it. */
-async function ping(url: string) {
-	await fetch(url, { method: 'POST', signal: AbortSignal.timeout(10_000) }).catch(() =>
+async function ping(base: string, path = '') {
+	if (!base.startsWith('https:')) return console.warn('no health check configured');
+	await fetch(base + path, { method: 'POST', signal: AbortSignal.timeout(10_000) }).catch(() =>
 		console.warn('healthcheck ping failed')
 	);
 }
@@ -29,7 +30,7 @@ export default {
 					`No prices for ${failed.map((r) => `${r.provider}:${r.symbol}`).join(', ')}`
 				);
 		} catch (error) {
-			await ping(`${env.HEALTHCHECK_URL}/fail`);
+			await ping(env.HEALTHCHECK_URL, '/fail');
 			throw error;
 		}
 		await ping(env.HEALTHCHECK_URL);

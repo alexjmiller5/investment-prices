@@ -1,0 +1,9 @@
+# Package Managers
+bun.lock
+
+# Generated (wrangler types rewrites it during `just check`)
+worker-configuration.d.ts
+
+# Vendored verbatim from soma (core/src/table-pull.js)
+src/table-pull.js
+src/table-pull.d.ts

@@ -56,6 +56,8 @@ scripts/provision.py   mints the CI deploy token
 
 - `global_fetch_strictly_public` is required: the Soma hub is a Worker on the
   same account, and without it every hub call fails with Cloudflare error 1042.
+- The hub answers at most 200 rows to a plain pull and refuses a whole push past
+  its write budget with only "Row rejected.": pull in batches, push 50 at a time.
 - A series with no usable answer fails the whole run's health check after every
   other series is stored.
 - Tiingo's mutual fund prices arrive later in the evening than stock closes;

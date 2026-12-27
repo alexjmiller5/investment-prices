@@ -35,6 +35,7 @@ function upstream(tiingo: () => Response) {
 		tiingo,
 		requests: [] as URL[],
 		pushes: 0,
+		page: 5000,
 		reject: false,
 		hubStatus: 200
 	};
@@ -50,17 +51,27 @@ function upstream(tiingo: () => Response) {
 		const body = JSON.parse(String(init?.body));
 		if (url.pathname === '/v1/rows/push') {
 			state.pushes++;
-			if (state.reject)
+			// The hub refuses a whole request that outgrows its write budget.
+			if (state.reject || body.rows.length > 60)
 				return Response.json({ rejected: [{ id: body.rows[0].id, message: 'no' }] });
 			for (const row of body.rows) state.prices.set(row.id, row);
 			return Response.json({ rejected: [] });
 		}
-		if (body.table === 'price_sources') return Response.json({ rows: state.sources });
-		return Response.json({
-			rows: [...state.prices.values()].filter(
-				(r) => r.provider === body.where.provider && r.symbol === body.where.symbol
-			)
-		});
+		// Only a batched pull with an explicit limit answers more than a page of 200.
+		const pull = body.batch[0];
+		expect(pull).toMatchObject({ since: '', columns: expect.any(Array) });
+		const all: { id: string }[] =
+			pull.table === 'price_sources'
+				? state.sources
+				: [...state.prices.values()].filter(
+						(r) => r.provider === pull.where.provider && r.symbol === pull.where.symbol
+					);
+		const rows = all
+			.sort((a, b) => a.id.localeCompare(b.id))
+			.filter((r) => !pull.after || r.id > pull.after)
+			.slice(0, Math.min(pull.limit, state.page));
+		const next_cursor = rows.length === state.page ? rows.at(-1)!.id : null;
+		return Response.json({ batch: [{ rows, next_cursor }] });
 	});
 	const run = () =>
 		refreshPrices({
@@ -100,6 +111,17 @@ describe('daily refresh', () => {
 		expect(state.requests.map(start)).toEqual(['2025-03-01', '2025-12-29']);
 		// Unchanged prices are not written again.
 		expect(state.pushes).toBe(1);
+	});
+
+	it('stores a long backfill and reads all of it back, page by page', async () => {
+		const days = Array.from({ length: 250 }, (_, i) =>
+			tiingoRow(new Date(Date.UTC(2025, 4, 4 + i)).toISOString().slice(0, 10), 100 + i)
+		);
+		const { state, run } = upstream(() => Response.json(days));
+		state.page = 100;
+		expect((await run())[0].written).toBe(250);
+		expect(state.prices.size).toBe(250);
+		expect((await run())[0]).toMatchObject({ from: '2025-12-29', written: 0 });
 	});
 
 	it('keeps stored prices when the provider fails and accepts its corrections', async () => {

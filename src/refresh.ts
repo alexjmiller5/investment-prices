@@ -34,9 +34,10 @@ interface Close {
 const OVERLAP_DAYS = 10;
 /** Fidelity caps a request near a month. */
 const FIDELITY_WINDOW_DAYS = 30;
-const PUSH_ROWS = 500;
+/** The hub refuses a whole push past its write budget: 60 rows pass, 100 do not. */
+const PUSH_ROWS = 50;
 
-export function somaHub(config: Config) {
+function somaHub(config: Config) {
 	const base = new URL(config.hubUrl);
 	if (base.protocol !== 'https:' || base.username || base.password || !config.hubToken)
 		throw new Error('An https Soma hub URL and token are required.');
@@ -57,19 +58,37 @@ export function somaHub(config: Config) {
 	};
 }
 
-// shortcut: three requests per series against the Worker's 50 per run on the free plan,
-// batch the pulls when price_sources passes about 20 series.
+/** Every matching row. A plain pull stops at 200 rows, a batched one at 5,000. */
+async function pullAll<T>(
+	hub: ReturnType<typeof somaHub>,
+	pull: { table: string; columns: string[]; where?: Record<string, string> }
+): Promise<T[]> {
+	const rows: T[] = [];
+	let after: string | null | undefined;
+	do {
+		const { batch } = await hub<{ batch: { rows: T[]; next_cursor?: string | null }[] }>(
+			'/v1/rows/pull',
+			{ batch: [{ ...pull, since: '', limit: 5000, ...(after ? { after } : {}) }] }
+		);
+		rows.push(...batch[0].rows);
+		after = batch[0].next_cursor;
+	} while (after);
+	return rows;
+}
+
+// shortcut: two requests per series plus one per 50 new rows, against the Worker's
+// 50 per run on the free plan: batch the pulls when price_sources passes about 20 series.
 export async function refreshPrices(config: Config): Promise<RefreshResult[]> {
 	const now = config.now ?? (() => new Date());
 	const today = now().toISOString().slice(0, 10);
 	const hub = somaHub(config);
-	const sources = await hub<{ rows: Source[] }>('/v1/rows/pull', {
+	const sources = await pullAll<Source>(hub, {
 		table: 'price_sources',
 		columns: ['security_id', 'provider', 'symbol', 'start_date', 'deleted_at']
 	});
 	// Accounts share a series; it is needed from the earliest start any of them names.
 	const series = new Map<string, Source>();
-	for (const source of sources.rows) {
+	for (const source of sources) {
 		if (source.deleted_at || source.provider === 'netbenefits' || !source.symbol) continue;
 		const key = `${source.provider}:${source.symbol}`;
 		const start = [series.get(key)?.start_date, source.start_date].filter(Boolean).sort()[0];
@@ -81,7 +100,7 @@ export async function refreshPrices(config: Config): Promise<RefreshResult[]> {
 	const changed: Record<string, unknown>[] = [];
 	for (const [key, { provider, symbol, security_id, start_date }] of series) {
 		if (provider === 'netbenefits' || !symbol) continue;
-		const { rows } = await hub<{ rows: Close[] }>('/v1/rows/pull', {
+		const rows = await pullAll<Close>(hub, {
 			table: 'security_prices',
 			columns: ['date', 'close', 'split_factor'],
 			where: { provider, symbol }
